@@ -1,0 +1,9 @@
+.venv*/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+# sign-in files, if ever copied in here (they live in ~/.config/youtube-shorts-mcp)
+client_secret*.json
+token.json
+pending_device.json
