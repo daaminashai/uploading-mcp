@@ -30,9 +30,11 @@ Uploads go up **private** unless you say otherwise, so nothing reaches the audie
 
 - User type **External**, an app name, your email as support and developer contact.
 - **Audience:** while the app is in **Testing**, add the Google account that owns the channel under *Test users*.
-  Testing-mode sign-ins expire after **7 days**. To avoid reconnecting every week, press **Publish app**
-  ("In production"). You don't need Google's verification for your own use: you'll see a "Google hasn't verified
-  this app" screen when signing in; click *Advanced → Go to … (unsafe)*.
+  Testing-mode sign-ins expire after **7 days** (then run `connect` again). To avoid that, press **Publish app**
+  ("In production"). Google keeps that button greyed out until the Branding page is complete, which in practice
+  means an application home page and privacy policy link on a domain you list under *Authorised domains*.
+  You don't need Google's verification for your own use: you'll see a "Google hasn't verified this app" screen
+  when signing in; click *Continue* (or *Advanced → Go to …*).
 
 ### 3. An OAuth client of type "TVs and Limited Input devices"
 
