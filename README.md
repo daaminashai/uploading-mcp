@@ -1,23 +1,48 @@
-# youtube-shorts-mcp
+# uploading-mcp
 
-An MCP server (and a small CLI) that uploads finished videos to YouTube as Shorts through the
-[YouTube Data API v3](https://developers.google.com/youtube/v3/docs/videos/insert). It works on a headless box:
-you sign in once from your phone with a short code.
+An MCP server (and a small CLI) that publishes finished vertical videos as **YouTube Shorts** (through the
+[YouTube Data API v3](https://developers.google.com/youtube/v3/docs/videos/insert)) and **Instagram Reels**
+(through Meta's [Instagram Graph API](https://developers.facebook.com/docs/instagram-platform/content-publishing/)).
+It works on a headless box.
 
 | tool | what it does |
 |---|---|
-| `connect_youtube` | link a channel: returns a URL + code to enter on any device, then (called again) finishes |
+| `connect_youtube` | link a YouTube channel: returns a URL + code to enter on any device, then (called again) finishes |
 | `channel_info` | which channel is linked (name, handle, subscribers, video count) |
 | `check_short` | inspect a local file: duration, orientation, codecs, and whether it will count as a Short |
 | `upload_short` | upload a file as a Short (title, description, tags, privacy, schedule, kids/synthetic flags) |
 | `video_status` | processing status, privacy, schedule, rejection/failure reason |
 | `update_video` | change title/description/tags, publish a private video, schedule it, fix the flags |
 | `list_uploads` | the channel's latest uploads with their status |
+| `instagram_account` | which Instagram account is connected, followers, token expiry, API posts used today |
+| `check_reel` | check a local file against Instagram's Reel limits |
+| `publish_reel` | publish a file as a Reel now, or at `publish_at` (caption, cover frame, collaborators, AI label) |
+| `scheduled_reels` / `cancel_scheduled_reel` | Reels waiting for their publish time; cancel one |
+| `list_instagram_posts` | the account's latest posts with links, likes and comments |
 
-Uploads go up **private** unless you say otherwise, so nothing reaches the audience until you publish it
-(`update_video` with `privacy: "public"`) or schedule it (`publish_at`).
+YouTube uploads go up **private** unless you say otherwise. **Instagram has no private or draft state**: a Reel is
+public the moment it's published, so the tools tell the agent to confirm account, file and caption first.
 
-## One-time setup
+## Install
+
+```bash
+git clone https://github.com/daaminashai/uploading-mcp && cd uploading-mcp && uv venv && uv pip install -e .
+```
+
+(or `python3 -m venv .venv && .venv/bin/pip install -e .`). Needs Python 3.10+ and `ffprobe` (from ffmpeg).
+The command is `.venv/bin/uploading-mcp` (`youtube-shorts-mcp` is the same program under its old name).
+
+Add it to Claude Code (inside the repo folder):
+
+```bash
+claude mcp add --scope user uploading -- "$PWD/.venv/bin/uploading-mcp"
+```
+
+Any other MCP client: command `/path/to/.venv/bin/uploading-mcp`, no arguments (stdio).
+
+Then set up whichever of the two you use.
+
+## YouTube setup
 
 ### 1. A Google Cloud project with the API on
 
@@ -50,63 +75,105 @@ chmod 600 ~/.config/youtube-shorts-mcp/client_secret.json
 
 A "Desktop app" or "Web application" client won't work: Google refuses the code sign-in for those types.
 
-### 4. Install
+### 4. Link the channel
 
 ```bash
-git clone https://github.com/daaminashai/uploading-mcp && cd uploading-mcp && uv venv && uv pip install -e .
-```
-
-(or `python3 -m venv .venv && .venv/bin/pip install -e .`). Needs Python 3.10+ and `ffprobe` (from ffmpeg).
-
-### 5. Link the channel
-
-```bash
-.venv/bin/youtube-shorts-mcp connect
+.venv/bin/uploading-mcp connect
 ```
 
 It prints something like `Open https://www.google.com/device and enter ABCD-EFGH`. Do that on your phone, sign in
-with the account that owns the channel, and **pick the channel** (brand accounts show up in the picker). The
-terminal then prints the linked channel. Or skip this step and ask Claude to "connect YouTube": the
-`connect_youtube` tool gives you the same code.
+with the account that owns the channel, and **pick the channel** (brand accounts show up in the picker). Or ask
+Claude to "connect YouTube": the `connect_youtube` tool gives you the same code.
 
-### 6. Add it to Claude Code
+## Instagram setup
+
+The account has to be an Instagram **professional account** (Business or Creator). You need a Meta app and an
+access token for the account; the token kind decides how the video reaches Meta:
+
+| token | get it from | how the video gets to Meta |
+|---|---|---|
+| **Instagram Login** (starts `IG…`) | the Meta App Dashboard, no Facebook Page needed | Meta downloads it from this machine: a throwaway HTTP server on port **8742** serves the file on an unguessable path for the few minutes it takes, then stops |
+| **Facebook Login** (starts `EAA…`) | a Facebook Login app; the Instagram account must be linked to a Facebook Page | uploaded directly (resumable upload); no open port needed |
+
+Meta only allows direct uploads of local files with Facebook Login tokens, hence the serving trick for the
+simpler Instagram Login route.
+
+### 1. A Meta app with Instagram Login
+
+1. <https://developers.facebook.com/apps> → **Create app**. Pick the Instagram use case ("Manage messaging &
+   content on Instagram"; app type Business). The dashboard's wording changes from time to time.
+2. In the app, open **Instagram → API setup with Instagram business login**.
+3. **App roles → Roles → Add people → Instagram Tester**, enter the account's username. Accept the invite on
+   Instagram: <https://www.instagram.com/accounts/manage_access/> → *Tester invites* (logged in as that account).
+   The app can stay in Development mode for accounts that have a role on it; no App Review is needed.
+4. Back in **API setup with Instagram business login → Generate access tokens**: **Add account**, log in as the
+   account, allow the permissions (`instagram_business_basic`, `instagram_business_content_publish`), and copy the
+   token. It lasts 60 days; the tool refreshes it every week while it's in use, so it doesn't run out.
+
+### 2. Save the token
 
 ```bash
-claude mcp add --scope user youtube-shorts -- "$PWD/.venv/bin/youtube-shorts-mcp"   # run inside the repo folder
+.venv/bin/uploading-mcp ig-connect            # paste the token at the hidden prompt
+# or:  uploading-mcp ig-connect --token-file token.txt     # or pipe it on stdin
+.venv/bin/uploading-mcp ig-whoami             # account, followers, token expiry, posts used today
 ```
 
-Any other MCP client: command `/path/to/.venv/bin/youtube-shorts-mcp`, no arguments (stdio).
+It's saved in `~/.config/youtube-shorts-mcp/ig_token.json` (mode 0600). For a Facebook Login token that can post
+to several Instagram accounts, add `--username the_account`.
+
+### 3. Let Meta reach the file (Instagram Login tokens only)
+
+Meta fetches `http://<this machine's IP>:8742/<random>/<file>`. If a cloud firewall sits in front of the machine,
+allow inbound TCP 8742 (or choose another port with `YT_SHORTS_IG_SERVE_PORT`). Behind NAT or a proxy, set
+`YT_SHORTS_IG_PUBLIC_HOST` to the address Meta should use. If that's impossible, pass `video_url` (a public link
+you host yourself) or use a Facebook Login token.
 
 ## Using it
 
-Ask for it in plain words, e.g. *"upload ~/videos/airdrop.mp4 as a Short titled 'How AirDrop actually
-works', private"*, then *"make it public"* or *"schedule it for tomorrow 9am"*.
+Ask for it in plain words: *"upload ~/videos/airdrop.mp4 as a Short titled 'How AirDrop actually works',
+private"*, *"make it public"*, *"post it as a Reel with the caption in CAPTION.md at 6pm"*.
 
 From a terminal:
 
 ```bash
-youtube-shorts-mcp check ~/videos/airdrop.mp4
-youtube-shorts-mcp upload ~/videos/airdrop.mp4 --title "How AirDrop actually works" \
+# YouTube
+uploading-mcp check ~/videos/airdrop.mp4
+uploading-mcp upload ~/videos/airdrop.mp4 --title "How AirDrop actually works" \
     --description "..." --tags "airdrop,iphone,Hack Club" --publish-at 2026-12-16T09:00:00-05:00
-youtube-shorts-mcp status VIDEO_ID
-youtube-shorts-mcp list
-youtube-shorts-mcp whoami
-youtube-shorts-mcp connect --reconnect     # switch channel
-youtube-shorts-mcp logout                  # revoke and delete the saved sign-in
+uploading-mcp status VIDEO_ID
+uploading-mcp list
+uploading-mcp whoami
+uploading-mcp connect --reconnect     # switch channel
+uploading-mcp logout                  # revoke and delete the saved sign-in
+
+# Instagram (publishing is public!)
+uploading-mcp ig-check ~/videos/airdrop.mp4
+uploading-mcp ig-publish ~/videos/airdrop.mp4 --caption-file CAPTION.txt          # now
+uploading-mcp ig-publish ~/videos/airdrop.mp4 --caption "..." --publish-at 2026-12-16T18:00:00-05:00
+uploading-mcp ig-scheduled            # waiting jobs (--all for finished ones too)
+uploading-mcp ig-cancel JOB_ID
+uploading-mcp ig-posts
+uploading-mcp ig-logout
 ```
 
-## What makes it a Short
+## How Instagram scheduling works
 
-The API has no "Short" switch. YouTube puts an upload in Shorts by itself when it is **vertical or square and at
-most 3 minutes long**. `upload_short` checks the file with ffprobe first (it reads phone rotation tags too) and
-refuses landscape or longer videos unless you pass `allow_non_short` (they'd become regular videos). It also adds
-`#Shorts` to the end of the description when neither the title nor the description has it (`add_shorts_hashtag:
-false` to skip).
+Instagram's API has no publish time. With `publish_at`, the Reel is uploaded and processed by Instagram right away
+(so problems show up while you're there), and a small background worker (`uploading-mcp ig-worker`, started
+automatically, one at a time, exits when nothing is left) makes the final publish call on time. The MCP server
+restarts it at start-up if jobs are waiting, e.g. after a reboot. Meta discards a prepared Reel after 24 hours, so
+`publish_at` can be at most **23 hours** ahead. Jobs live in `ig_queue.json`, the worker logs to `ig_worker.log`.
 
 ## Limits and rules worth knowing
 
+**YouTube**
+
 - **Quota** (per the API docs, Dec 2026): uploads use their own bucket, 1 unit each, by default **100 uploads a day**
   per Google Cloud project. A channel can also hit YouTube's own daily upload limit (`uploadLimitExceeded`).
+- **What makes it a Short:** the API has no "Short" switch. YouTube puts an upload in Shorts by itself when it is
+  **vertical or square and at most 3 minutes long**. `upload_short` checks the file with ffprobe first (it reads
+  phone rotation tags too) and refuses landscape or longer videos unless you pass `allow_non_short`. It adds
+  `#Shorts` to the description when neither title nor description has it (`add_shorts_hashtag: false` to skip).
 - **Title** at most 100 characters, **description** at most 5,000, **tags** at most 500 characters in total by
   YouTube's count. YouTube rejects `<` and `>` in titles and descriptions; the tool says so before uploading.
 - **`publish_at`** needs a time zone offset (`-05:00` for US Eastern) and keeps the video private until then.
@@ -116,19 +183,34 @@ false` to skip).
 - **`made_for_kids`** is the COPPA declaration; it defaults to false.
 - **Category** defaults to 28 (Science & Technology). 27 is Education, 24 Entertainment, 22 People & Blogs.
 
+**Instagram** (Meta's docs, Dec 2026)
+
+- **Posts:** 50 published through the API per account per 24 hours (one page of the docs says 100;
+  `instagram_account` shows the real number).
+- **Video:** MP4 or MOV, H.264 or HEVC, AAC audio at most 48 kHz, 23–60 fps, at most 1920 px wide, **3 s to 15 min**,
+  at most **300 MB**; 9:16 recommended. `check_reel` checks all of this before anything is uploaded.
+- **Caption:** at most 2,200 characters, 30 hashtags and 20 @mentions.
+- `share_to_feed` (default on) also puts the Reel in the profile grid; `thumb_offset_s` picks the cover frame;
+  `collaborators` invites up to 3 accounts; `ai_generated` sets the "AI info" label.
+
 ## Where things are kept
 
-`~/.config/youtube-shorts-mcp/` (or `$YT_SHORTS_HOME`): `client_secret.json` (yours), `token.json` (the saved
-sign-in, mode 0600), `pending_device.json` (a code waiting for approval). `$YT_SHORTS_CLIENT_SECRET` can point at
-the client JSON elsewhere. None of these belong in git.
+`~/.config/youtube-shorts-mcp/` (or `$YT_SHORTS_HOME`): `client_secret.json` (yours), `token.json` (YouTube
+sign-in, 0600), `pending_device.json` (a code waiting for approval), `ig_token.json` (Instagram token, 0600),
+`ig_queue.json` and `ig_worker.log` (scheduled Reels). `$YT_SHORTS_CLIENT_SECRET` can point at the client JSON
+elsewhere. None of these belong in git.
 
 ## How it works
 
-`auth.py` does the OAuth device flow and token refresh. `youtube.py` talks to the REST API with httpx: a resumable
-upload in 8 MiB chunks that asks the server where it got to and resumes after network errors or 5xx answers
-(with backoff), refreshes the access token on 401, and sends whole parts back on `videos.update` so unchanged
-fields (tags, `embeddable`…) survive. `core.py` holds the checks and the operations shared by `server.py` (MCP)
-and `__main__.py` (CLI).
+- `auth.py` does Google's OAuth device flow and token refresh.
+- `youtube.py` talks to the YouTube REST API with httpx: a resumable upload in 8 MiB chunks that asks the server
+  where it got to and resumes after network errors or 5xx answers (with backoff), refreshes the access token on
+  401, and sends whole parts back on `videos.update` so unchanged fields (tags, `embeddable`…) survive.
+- `instagram.py` handles the Meta token (both kinds, weekly refresh), the Graph API calls (create a Reel
+  container, upload or serve the file, poll until Instagram has processed it, publish), and the temporary file
+  server. `igqueue.py` is the Instagram schedule and its worker.
+- `media.py` probes files with ffprobe and checks them against both platforms' rules. `core.py` holds the YouTube
+  operations; `server.py` (MCP) and `__main__.py` (CLI) sit on top.
 
 ## Tests
 
@@ -136,6 +218,7 @@ and `__main__.py` (CLI).
 uv pip install -e '.[test]' && .venv/bin/python -m pytest -q tests
 ```
 
-They run against a local mock of Google's OAuth and YouTube endpoints (`tests/mock_google.py`), including
-dropped chunks, expired tokens, a revoked sign-in and a full MCP session over stdio. They never touch a real
-channel.
+They run against local mocks of Google's and Meta's APIs (`tests/mock_google.py`, `tests/mock_meta.py`): dropped
+chunks, expired and revoked tokens, both Instagram upload routes (including Meta downloading the served file),
+processing errors, publishing limits, scheduling with the real background worker, and full MCP sessions over
+stdio. They never touch a real account.

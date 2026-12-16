@@ -1,13 +1,16 @@
-"""CLI: `youtube-shorts-mcp` with no arguments runs the MCP server on stdio; the subcommands do the same things by
-hand (sign in, check a file, upload, look at a video)."""
+"""CLI: `uploading-mcp` (or `youtube-shorts-mcp`) with no arguments runs the MCP server on stdio; the subcommands
+do the same things by hand. YouTube: connect, whoami, check, upload, status, list, logout. Instagram: the ig-*
+commands."""
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 import time
+from pathlib import Path
 
-from . import auth, core
+from . import auth, core, igqueue, instagram
 
 
 def _print(obj) -> None:
@@ -49,8 +52,28 @@ def cmd_upload(a) -> int:
     return 0
 
 
+def cmd_ig_connect(a) -> int:
+    if a.token_file:
+        token = Path(a.token_file).expanduser().read_text().strip()
+    elif not sys.stdin.isatty():
+        token = sys.stdin.read().strip()
+    else:
+        token = getpass.getpass("Instagram access token (input hidden): ").strip()
+    _print(instagram.connect(token, a.username))
+    return 0
+
+
+def cmd_ig_publish(a) -> int:
+    caption = Path(a.caption_file).expanduser().read_text().strip() if a.caption_file else (a.caption or "")
+    print("Uploading and waiting for Instagram to process the video (usually under 2 minutes)...", file=sys.stderr)
+    _print(igqueue.publish_reel(
+        a.file, caption, a.publish_at, video_url=a.video_url, method=a.method, share_to_feed=not a.reels_only,
+        thumb_offset_s=a.cover_at, audio_name=a.audio_name, collaborators=a.collab, ai_generated=a.ai_generated))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="youtube-shorts-mcp", description=__doc__)
+    ap = argparse.ArgumentParser(prog="uploading-mcp", description=__doc__)
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("serve", help="run the MCP server on stdio (the default)")
     c = sub.add_parser("connect", help="link a YouTube channel (device sign-in)")
@@ -77,6 +100,35 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("video_id")
     lst = sub.add_parser("list", help="recent uploads")
     lst.add_argument("-n", type=int, default=10)
+
+    ic = sub.add_parser("ig-connect", help="save an Instagram/Meta access token (read from stdin, a file or a prompt)")
+    ic.add_argument("--token-file")
+    ic.add_argument("--username", help="which account, if the token can post to several (Facebook Login tokens)")
+    sub.add_parser("ig-whoami", help="show the connected Instagram account and publishing quota")
+    sub.add_parser("ig-logout", help="delete the saved Instagram token")
+    ik = sub.add_parser("ig-check", help="check a file against Instagram's Reel limits")
+    ik.add_argument("file")
+    ip = sub.add_parser("ig-publish", help="publish a Reel now, or at --publish-at (PUBLIC: no private mode)")
+    ip.add_argument("file")
+    ip.add_argument("--caption")
+    ip.add_argument("--caption-file", help="read the caption from a text file, as is")
+    ip.add_argument("--publish-at", help="ISO 8601 with offset, at most 23 h ahead, e.g. 2026-12-16T18:00:00-05:00")
+    ip.add_argument("--reels-only", action="store_true", help="don't also show it in the profile grid")
+    ip.add_argument("--cover-at", type=float, help="second of the video to use as the cover")
+    ip.add_argument("--audio-name")
+    ip.add_argument("--collab", action="append", help="collaborator username (up to 3; repeat the flag)")
+    ip.add_argument("--ai-generated", action="store_true", help="set Instagram's AI info label")
+    ip.add_argument("--video-url", help="a public URL Meta should fetch instead")
+    ip.add_argument("--method", choices=("auto", "upload", "serve"), default="auto")
+    isch = sub.add_parser("ig-scheduled", help="Reels waiting to be published")
+    isch.add_argument("--all", action="store_true", help="include published, failed and cancelled ones")
+    ica = sub.add_parser("ig-cancel", help="cancel a scheduled Reel")
+    ica.add_argument("job_id")
+    ist = sub.add_parser("ig-status", help="processing status of a prepared Reel (container id)")
+    ist.add_argument("container_id")
+    ipo = sub.add_parser("ig-posts", help="the account's latest posts")
+    ipo.add_argument("-n", type=int, default=10)
+    sub.add_parser("ig-worker", help="publish scheduled Reels when due (started automatically)")
     a = ap.parse_args(argv)
 
     if a.cmd in (None, "serve"):
@@ -98,6 +150,26 @@ def main(argv: list[str] | None = None) -> int:
             _print(core.video_status(a.video_id))
         elif a.cmd == "list":
             _print(core.list_uploads(a.n))
+        elif a.cmd == "ig-connect":
+            return cmd_ig_connect(a)
+        elif a.cmd == "ig-publish":
+            return cmd_ig_publish(a)
+        elif a.cmd == "ig-whoami":
+            _print(instagram.account_info())
+        elif a.cmd == "ig-logout":
+            print("Instagram token deleted." if instagram.disconnect() else "No Instagram token was saved.")
+        elif a.cmd == "ig-check":
+            _print(instagram.check_reel(a.file))
+        elif a.cmd == "ig-scheduled":
+            _print({"jobs": igqueue.list_jobs(a.all), "worker_running": igqueue.worker_running()})
+        elif a.cmd == "ig-cancel":
+            _print(igqueue.cancel(a.job_id))
+        elif a.cmd == "ig-status":
+            _print(instagram.graph().container_status(a.container_id))
+        elif a.cmd == "ig-posts":
+            _print(instagram.recent_posts(a.n))
+        elif a.cmd == "ig-worker":
+            return igqueue.run_worker()
     except Exception as e:  # noqa: BLE001 - a CLI: print the message, not a traceback
         print(f"error: {e}", file=sys.stderr)
         return 1

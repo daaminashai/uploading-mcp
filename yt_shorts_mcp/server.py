@@ -1,8 +1,9 @@
-"""MCP server (stdio): upload YouTube Shorts and manage them."""
+"""MCP server (stdio): upload YouTube Shorts and Instagram Reels, and manage them."""
 from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 from functools import partial
 from typing import Literal
 
@@ -18,17 +19,19 @@ except ImportError:                     # 1.x
 
 from mcp.types import ToolAnnotations
 
-from . import auth, core
+from . import auth, core, igqueue, instagram
 from .youtube import ApiError
 
 logging.getLogger("httpx").setLevel(logging.WARNING)     # its INFO lines would print upload session URLs
 
-mcp = _Server("youtube-shorts", instructions=(
-    "Upload vertical videos (up to 3 minutes) to YouTube as Shorts. If no channel is linked yet, call "
-    "connect_youtube and relay the URL and code to the user. Before the first upload of a session, call "
-    "channel_info and make sure it is the channel the user means. Uploads go up private by default: make a video "
-    "unlisted or public, or schedule it, only when the user asked for that. Uploading is visible to the channel's "
-    "audience once public, so confirm title and privacy with the user first."))
+mcp = _Server("uploading", instructions=(
+    "Publish vertical videos as YouTube Shorts and Instagram Reels. "
+    "YouTube: if no channel is linked yet, call connect_youtube and relay the URL and code to the user. Before the "
+    "first upload of a session, call channel_info and make sure it is the channel the user means. Uploads go up "
+    "private by default: make a video unlisted or public, or schedule it, only when the user asked for that. "
+    "Instagram: call instagram_account first to see which account is connected. Instagram has no private or draft "
+    "state: publish_reel makes the Reel public at once (or at publish_at), so confirm the account, file and caption "
+    "with the user before calling it. Anything you publish is visible to the account's audience."))
 
 Privacy = Literal["private", "unlisted", "public"]
 
@@ -36,10 +39,10 @@ Privacy = Literal["private", "unlisted", "public"]
 async def _run(fn, *args, **kw):
     try:
         return await anyio.to_thread.run_sync(partial(fn, *args, **kw))
-    except (ValueError, OSError, subprocess.SubprocessError, auth.AuthError, ApiError) as e:
+    except (ValueError, OSError, subprocess.SubprocessError, auth.AuthError, ApiError, instagram.IGError) as e:
         raise ToolError(str(e)) from e              # SDK 2.x only shows the model the text of a ToolError
     except httpx.HTTPError as e:
-        raise ToolError(f"Network error talking to Google: {e}") from e
+        raise ToolError(f"Network error talking to Google or Meta: {e}") from e
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True))
@@ -122,5 +125,70 @@ async def list_uploads(max_results: int = 10) -> dict:
     return await _run(core.list_uploads, max_results)
 
 
+# ---- Instagram ---------------------------------------------------------------------------------------------------
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+async def instagram_account() -> dict:
+    """The connected Instagram account: username, followers, posts, how uploads reach Meta, token expiry, and how
+    many of the account's API posts per 24 hours are used. Says how to connect one if none is."""
+    return await _run(instagram.account_info)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def check_reel(path: str) -> dict:
+    """Check a local video file against Instagram's Reel limits without uploading: MP4/MOV, H.264/HEVC, AAC
+    audio, 23-60 fps, at most 1920 px wide, 3 s to 15 min, at most 300 MB (9:16 recommended)."""
+    return await _run(instagram.check_reel, path)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                                      openWorldHint=True))
+async def publish_reel(path: str, caption: str = "", publish_at: str | None = None, share_to_feed: bool = True,
+                       thumb_offset_s: float | None = None, audio_name: str | None = None,
+                       collaborators: list[str] | None = None, ai_generated: bool = False,
+                       video_url: str | None = None) -> dict:
+    """Publish a local video to the connected Instagram account as a Reel. PUBLIC: Instagram has no private or
+    draft mode, so only call this once the user has OK'd the account, the file and the caption.
+
+    - path: the video on this machine. It's checked first (see check_reel) and uploaded; Instagram then processes
+      it, which usually takes under 2 minutes, before it is published.
+    - caption: at most 2200 characters, 30 hashtags, 20 @mentions.
+    - publish_at: publish later instead, at an ISO 8601 time with offset (e.g. 2026-12-16T18:00:00-05:00), at most
+      23 hours ahead. The video is uploaded and processed now; a background worker publishes it on time. See
+      scheduled_reels / cancel_scheduled_reel.
+    - share_to_feed: also show it in the profile grid/feed (default) rather than only in the Reels tab.
+    - thumb_offset_s: second of the video to use as the cover (default: first frame).
+    - audio_name: name for the original audio. collaborators: up to 3 usernames to invite as collaborators.
+    - ai_generated: set Instagram's "AI info" label.
+    - video_url: a public URL Meta should fetch instead of this machine serving the file.
+    Returns the post's URL (or the scheduled job)."""
+    return await _run(igqueue.publish_reel, path, caption, publish_at, video_url=video_url,
+                      share_to_feed=share_to_feed, thumb_offset_s=thumb_offset_s, audio_name=audio_name,
+                      collaborators=collaborators, ai_generated=ai_generated)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def scheduled_reels(include_finished: bool = False) -> dict:
+    """Reels waiting to be published at a set time (and, with include_finished, ones already published, failed or
+    cancelled, with their results)."""
+    return {"jobs": await _run(igqueue.list_jobs, include_finished), "worker_running": igqueue.worker_running()}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
+async def cancel_scheduled_reel(job_id: str) -> dict:
+    """Cancel a scheduled Reel before it is published (nothing is posted)."""
+    return await _run(igqueue.cancel, job_id)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+async def list_instagram_posts(max_results: int = 10) -> dict:
+    """The connected account's latest posts (newest first, up to 50): type, URL, time, likes, comments."""
+    return await _run(instagram.recent_posts, max_results)
+
+
 def main():
+    try:
+        igqueue.ensure_worker()          # pick up scheduled Reels left over from before a restart
+    except Exception as e:  # noqa: BLE001 - never keep the server from starting
+        print(f"couldn't start the Instagram scheduler: {e}", file=sys.stderr)
     mcp.run()

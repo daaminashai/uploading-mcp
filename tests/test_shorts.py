@@ -282,8 +282,8 @@ def test_mcp_stdio(google, videos, tmp_path):
         async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
             await s.initialize()
             names = {t.name for t in (await s.list_tools()).tools}
-            assert names == {"connect_youtube", "channel_info", "check_short", "upload_short", "video_status",
-                             "update_video", "list_uploads"}
+            assert {"connect_youtube", "channel_info", "check_short", "upload_short", "video_status",
+                    "update_video", "list_uploads"} <= names
             res = await s.call_tool("upload_short", {"path": str(videos["vertical"]), "title": "Over MCP",
                                                      "tags": ["mcp"]})
             assert not is_error(res), res
