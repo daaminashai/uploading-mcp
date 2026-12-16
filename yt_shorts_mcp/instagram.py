@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import socket
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,10 +110,14 @@ def graph_base(kind: str) -> str:
     return os.environ.get("YT_SHORTS_IG_GRAPH_BASE", "https://graph.instagram.com").rstrip("/")
 
 
-def connect(token: str, username: str | None = None, http: httpx.Client | None = None) -> dict:
-    """Check a token, find the Instagram professional account behind it, and save both (0600)."""
+def connect(token: str, username: str | None = None, http: httpx.Client | None = None,
+            ig_user_id: str | None = None, kind: str | None = None) -> dict:
+    """Check a token, find the Instagram professional account behind it, and save both (0600).
+
+    Tokens from Meta's Unified login (a business portfolio's system user) also work on graph.facebook.com but
+    may not see the account through a Facebook Page; pass the account's Instagram ID (`ig_user_id`) for them."""
     token = token.strip()
-    kind = token_kind(token)
+    kind = kind or token_kind(token)
     http = http or httpx.Client(timeout=60)
     base = f"{graph_base(kind)}/{API_VERSION}"
     now = time.time()
@@ -127,6 +132,15 @@ def connect(token: str, username: str | None = None, http: httpx.Client | None =
         tok = {"kind": kind, "access_token": token, "user_id": str(me["user_id"]), "username": me.get("username"),
                "account_type": me.get("account_type"), "saved_at": now, "refreshed_at": now,
                "expires_at": now + TOKEN_LIFETIME}
+    elif ig_user_id:
+        r = http.get(f"{base}/{ig_user_id}", params={"fields": "id,username,name", "access_token": token})
+        if r.status_code != 200:
+            raise IGApiError.from_response(r)
+        ig = r.json()
+        if username and ig.get("username", "").lower() != username.lstrip("@").lower():
+            raise IGError(f"Instagram ID {ig_user_id} is @{ig.get('username')}, not @{username.lstrip('@')}.")
+        tok = {"kind": kind, "access_token": token, "user_id": str(ig["id"]), "username": ig.get("username"),
+               "saved_at": now, "refreshed_at": now, "expires_at": None}
     else:
         r = http.get(f"{base}/me/accounts", params={
             "fields": "name,instagram_business_account{id,username}", "limit": 100, "access_token": token})
@@ -138,7 +152,9 @@ def connect(token: str, username: str | None = None, http: httpx.Client | None =
             found = [f for f in found if f[1].get("username", "").lower() == username.lstrip("@").lower()]
         if not found:
             raise IGError("No Instagram professional account is linked to a Facebook Page this token can see"
-                          + (f" with the username @{username.lstrip('@')}" if username else "") + ".")
+                          + (f" with the username @{username.lstrip('@')}" if username else "") +
+                          ". For a Unified login (business portfolio) token, pass the account's Instagram ID "
+                          "with --ig-user-id.")
         if len(found) > 1:
             raise IGError("This token can post to several Instagram accounts: " +
                           ", ".join("@" + f[1].get("username", "?") for f in found) + ". Pick one with --username.")
@@ -438,9 +454,21 @@ def account_info() -> dict:
     return out
 
 
-def container_params(share_to_feed: bool = True, thumb_offset_s: float | None = None, audio_name: str | None = None,
+def container_params(trial: bool = True, trial_graduation: str = "manual", share_to_feed: bool | None = None,
+                     thumb_offset_s: float | None = None, audio_name: str | None = None,
                      collaborators: list[str] | None = None, ai_generated: bool = False) -> dict:
-    p: dict = {"share_to_feed": "true" if share_to_feed else "false"}
+    """Extra Reel container fields. Trial reels (the default) are shown to non-followers first; they reach
+    followers when you share them in the Instagram app ("manual") or by themselves if they do well ("auto")."""
+    p: dict = {}
+    if trial:
+        strategies = {"manual": "MANUAL", "auto": "SS_PERFORMANCE"}
+        if trial_graduation not in strategies:
+            raise ValueError("trial_graduation must be 'manual' or 'auto'.")
+        p["trial_params"] = json.dumps({"graduation_strategy": strategies[trial_graduation]})
+    if share_to_feed is not None:
+        p["share_to_feed"] = "true" if share_to_feed else "false"
+    elif not trial:
+        p["share_to_feed"] = "true"
     if thumb_offset_s is not None:
         p["thumb_offset"] = str(round(thumb_offset_s * 1000))
     if audio_name:
@@ -471,6 +499,18 @@ def prepare_reel(path: str, caption: str = "", *, video_url: str | None = None, 
     tok = g.token
     extra = container_params(**params)
     file = Path(check["file"]["path"])
+    notes = list(check["warnings"])
+    with tempfile.TemporaryDirectory(prefix="reel-") as tmp:
+        if not video_url and media.needs_faststart(file):
+            file = media.faststart_copy(file, Path(tmp))
+            notes.append("Moved the MP4 index (moov atom) to the front, as Meta asks; the video and audio were "
+                         "copied as they are, not re-encoded.")
+        c, method = _send(g, tok, file, caption, extra, video_url, method)
+    return {"container_id": c["id"], "method": method, "warnings": notes, "file": check["file"]["path"],
+            "settings": {k: v for k, v in extra.items()}, "prepared_at": time.time()}
+
+
+def _send(g: Graph, tok: dict, file: Path, caption: str, extra: dict, video_url: str | None, method: str):
     if video_url:
         method = "url"
     elif method == "auto":
@@ -493,8 +533,7 @@ def prepare_reel(path: str, caption: str = "", *, video_url: str | None = None, 
                 raise IGError("Instagram reported the video ready but never downloaded it; not publishing.")
     else:
         raise ValueError("method must be auto, upload or serve")
-    return {"container_id": c["id"], "method": method, "warnings": check["warnings"], "file": str(file),
-            "prepared_at": time.time()}
+    return c, method
 
 
 def publish_container(container_id: str) -> dict:

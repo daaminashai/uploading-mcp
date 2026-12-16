@@ -167,6 +167,10 @@ class MetaMock:
                 parts = path.split("/")[2:]
                 if parts == [IG_USER, "media"]:
                     assert a.get("media_type") == "REELS", a
+                    if "trial_params" in a:
+                        tp = json.loads(a["trial_params"])
+                        if tp.get("graduation_strategy") not in ("MANUAL", "SS_PERFORMANCE"):
+                            return self._err("Invalid parameter trial_params", 100)
                     if len(a.get("caption", "")) > 2200:
                         return self._err("The caption was too long", 400, 2207010)
                     cid = m._id("c")

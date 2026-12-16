@@ -59,16 +59,18 @@ def cmd_ig_connect(a) -> int:
         token = sys.stdin.read().strip()
     else:
         token = getpass.getpass("Instagram access token (input hidden): ").strip()
-    _print(instagram.connect(token, a.username))
+    _print(instagram.connect(token, a.username, ig_user_id=a.ig_user_id, kind=a.kind))
     return 0
 
 
 def cmd_ig_publish(a) -> int:
     caption = Path(a.caption_file).expanduser().read_text().strip() if a.caption_file else (a.caption or "")
     print("Uploading and waiting for Instagram to process the video (usually under 2 minutes)...", file=sys.stderr)
+    feed = True if a.feed else (False if a.reels_only else None)
     _print(igqueue.publish_reel(
-        a.file, caption, a.publish_at, video_url=a.video_url, method=a.method, share_to_feed=not a.reels_only,
-        thumb_offset_s=a.cover_at, audio_name=a.audio_name, collaborators=a.collab, ai_generated=a.ai_generated))
+        a.file, caption, a.publish_at, video_url=a.video_url, method=a.method, trial=not a.not_trial,
+        trial_graduation="auto" if a.auto_graduate else "manual", share_to_feed=feed, thumb_offset_s=a.cover_at,
+        audio_name=a.audio_name, collaborators=a.collab, ai_generated=a.ai_generated))
     return 0
 
 
@@ -104,16 +106,23 @@ def main(argv: list[str] | None = None) -> int:
     ic = sub.add_parser("ig-connect", help="save an Instagram/Meta access token (read from stdin, a file or a prompt)")
     ic.add_argument("--token-file")
     ic.add_argument("--username", help="which account, if the token can post to several (Facebook Login tokens)")
+    ic.add_argument("--ig-user-id", help="the Instagram account's ID (for Unified login / system user tokens)")
+    ic.add_argument("--kind", choices=("instagram", "facebook"),
+                    help="token kind if it can't be told from its prefix (facebook = graph.facebook.com)")
     sub.add_parser("ig-whoami", help="show the connected Instagram account and publishing quota")
     sub.add_parser("ig-logout", help="delete the saved Instagram token")
     ik = sub.add_parser("ig-check", help="check a file against Instagram's Reel limits")
     ik.add_argument("file")
-    ip = sub.add_parser("ig-publish", help="publish a Reel now, or at --publish-at (PUBLIC: no private mode)")
+    ip = sub.add_parser("ig-publish", help="publish a (trial) Reel now, or at --publish-at (PUBLIC: no private mode)")
     ip.add_argument("file")
     ip.add_argument("--caption")
     ip.add_argument("--caption-file", help="read the caption from a text file, as is")
     ip.add_argument("--publish-at", help="ISO 8601 with offset, at most 23 h ahead, e.g. 2026-12-16T18:00:00-05:00")
-    ip.add_argument("--reels-only", action="store_true", help="don't also show it in the profile grid")
+    ip.add_argument("--not-trial", action="store_true", help="a normal Reel for followers (default: trial reel)")
+    ip.add_argument("--auto-graduate", action="store_true",
+                    help="let Instagram share the trial to followers if it does well (default: manual)")
+    ip.add_argument("--feed", action="store_true", help="also show it in the profile grid")
+    ip.add_argument("--reels-only", action="store_true", help="don't show it in the profile grid")
     ip.add_argument("--cover-at", type=float, help="second of the video to use as the cover")
     ip.add_argument("--audio-name")
     ip.add_argument("--collab", action="append", help="collaborator username (up to 3; repeat the flag)")

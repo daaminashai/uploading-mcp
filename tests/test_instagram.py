@@ -22,10 +22,11 @@ from yt_shorts_mcp import auth, igqueue, instagram
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg/ffprobe")
 
 
-def make_video(path: Path, w: int, h: int, seconds: float) -> Path:
+def make_video(path: Path, w: int, h: int, seconds: float, faststart: bool = True) -> Path:
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r=30:d={seconds}",
                     "-f", "lavfi", "-i", f"sine=d={seconds}", "-c:v", "libx264", "-b:v", "3M", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(path)], check=True)
+                    "-c:a", "aac", "-ar", "48000", "-shortest", *(["-movflags", "+faststart"] if faststart else []),
+                    str(path)], check=True)
     return path
 
 
@@ -34,7 +35,8 @@ def reels(tmp_path_factory):
     d = tmp_path_factory.mktemp("reels")
     return {"vertical": make_video(d / "reel.mp4", 1080, 1920, 4),
             "short": make_video(d / "short.mp4", 1080, 1920, 2),
-            "landscape": make_video(d / "wide.mp4", 1920, 1080, 4)}
+            "landscape": make_video(d / "wide.mp4", 1920, 1080, 4),
+            "moov_last": make_video(d / "late_index.mp4", 1080, 1920, 4, faststart=False)}
 
 
 @pytest.fixture
@@ -151,6 +153,7 @@ def test_publish_by_serving_the_file(meta, reels):
     assert c["bytes"] == reels["vertical"].read_bytes() and c["range_status"] == 206
     p = c["params"]
     assert p["caption"] == "How AirDrop works #hackclub" and p["share_to_feed"] == "false"
+    assert json.loads(p["trial_params"]) == {"graduation_strategy": "MANUAL"}       # trial by default
     assert p["thumb_offset"] == "1500" and p["audio_name"] == "Original"
     assert json.loads(p["collaborators"]) == ["hackclub"] and p["is_ai_generated"] == "true"
     url = meta.fetch_log[0]
@@ -167,7 +170,49 @@ def test_publish_by_direct_upload(meta, reels):
     (cid, c), = meta.containers.items()
     assert c["params"]["upload_type"] == "resumable" and c["bytes"] == reels["vertical"].read_bytes()
     assert f"UPLOAD {cid}" in meta.calls and not meta.fetch_log
-    assert c["params"]["share_to_feed"] == "true" and "thumb_offset" not in c["params"]
+    assert "share_to_feed" not in c["params"] and "thumb_offset" not in c["params"]   # trials: left to Instagram
+    assert res["settings"]["trial_params"] == '{"graduation_strategy": "MANUAL"}'
+
+
+def test_trial_options(meta, reels):
+    instagram.connect("EAAgood")
+    igqueue.publish_reel(str(reels["vertical"]), "normal", trial=False)
+    igqueue.publish_reel(str(reels["vertical"]), "auto", trial_graduation="auto")
+    normal, auto = [c["params"] for c in meta.containers.values()]
+    assert "trial_params" not in normal and normal["share_to_feed"] == "true"
+    assert json.loads(auto["trial_params"]) == {"graduation_strategy": "SS_PERFORMANCE"}
+    with pytest.raises(ValueError, match="manual' or 'auto"):
+        igqueue.publish_reel(str(reels["vertical"]), "x", trial_graduation="sometimes")
+
+
+def test_index_moved_to_front_losslessly(meta, reels):
+    from yt_shorts_mcp import media
+    src = reels["moov_last"]
+    before = src.read_bytes()
+    assert media.needs_faststart(src) and not media.needs_faststart(reels["vertical"])
+    instagram.connect("EAAgood")
+    res = igqueue.publish_reel(str(src), "late index")
+    assert any("moov" in w for w in res["warnings"])
+    sent = next(iter(meta.containers.values()))["bytes"]
+    assert src.read_bytes() == before                         # the original is untouched
+    tmp = src.with_name("sent.mp4")
+    tmp.write_bytes(sent)
+    assert media.top_level_boxes(tmp)[:2] == ["ftyp", "moov"]
+    def frame_hashes(p):
+        return subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                               "packet=data_hash", "-show_data_hash", "md5", "-of", "csv=p=0", str(p)],
+                              capture_output=True, text=True, check=True).stdout
+    assert frame_hashes(tmp) == frame_hashes(src)             # same compressed frames, bit for bit
+
+
+def test_connect_unified_token_by_instagram_id(meta):
+    meta.pages = []
+    with pytest.raises(instagram.IGError, match="--ig-user-id"):
+        instagram.connect("EAAgood")
+    res = instagram.connect("EAAgood", ig_user_id=IG_USER)
+    assert res["user_id"] == IG_USER and res["username"] == "projects.hackclub" and res["kind"] == "facebook"
+    with pytest.raises(instagram.IGError, match="not @other"):
+        instagram.connect("EAAgood", ig_user_id=IG_USER, username="other")
 
 
 def test_direct_upload_needs_facebook_token(meta, reels):

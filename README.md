@@ -16,7 +16,7 @@ It works on a headless box.
 | `list_uploads` | the channel's latest uploads with their status |
 | `instagram_account` | which Instagram account is connected, followers, token expiry, API posts used today |
 | `check_reel` | check a local file against Instagram's Reel limits |
-| `publish_reel` | publish a file as a Reel now, or at `publish_at` (caption, cover frame, collaborators, AI label) |
+| `publish_reel` | publish a file as a **trial** Reel (default) or a normal one, now or at `publish_at` (caption, cover frame, collaborators, AI label) |
 | `scheduled_reels` / `cancel_scheduled_reel` | Reels waiting for their publish time; cancel one |
 | `list_instagram_posts` | the account's latest posts with links, likes and comments |
 
@@ -94,6 +94,7 @@ access token for the account; the token kind decides how the video reaches Meta:
 |---|---|---|
 | **Instagram Login** (starts `IG…`) | the Meta App Dashboard, no Facebook Page needed | Meta downloads it from this machine: a throwaway HTTP server on port **8742** serves the file on an unguessable path for the few minutes it takes, then stops |
 | **Facebook Login** (starts `EAA…`) | a Facebook Login app; the Instagram account must be linked to a Facebook Page | uploaded directly (resumable upload); no open port needed |
+| **Unified login** (Meta's recommended setup since 2026; graph.facebook.com) | the app's *API setup with Unified login*, which needs a business portfolio; no Facebook Page | uploaded directly; connect with `ig-connect --ig-user-id <the account's Instagram ID>` |
 
 Meta only allows direct uploads of local files with Facebook Login tokens, hence the serving trick for the
 simpler Instagram Login route.
@@ -190,6 +191,13 @@ restarts it at start-up if jobs are waiting, e.g. after a reboot. Meta discards 
 - **Video:** MP4 or MOV, H.264 or HEVC, AAC audio at most 48 kHz, 23–60 fps, at most 1920 px wide, **3 s to 15 min**,
   at most **300 MB**; 9:16 recommended. `check_reel` checks all of this before anything is uploaded.
 - **Caption:** at most 2,200 characters, 30 hashtags and 20 @mentions.
+- **Trial reels are the default.** They're shown to non-followers first. `trial_graduation: "manual"` (default)
+  keeps them trials until you share them to followers in the Instagram app; `"auto"` lets Instagram share them if
+  they perform well; `trial: false` posts a normal Reel. CLI: `--not-trial`, `--auto-graduate`.
+- **Quality:** files are sent byte for byte, never re-encoded. If an MP4's index (moov atom) sits at the end, it's
+  remuxed losslessly to the front first (Meta asks for that); the frames stay identical. Instagram re-encodes
+  everything on its side, so export the master at full quality (1080x1920, H.264 High, 30 fps, up to 25 Mbps,
+  AAC 48 kHz).
 - `share_to_feed` (default on) also puts the Reel in the profile grid; `thumb_offset_s` picks the cover frame;
   `collaborators` invites up to 3 accounts; `ai_generated` sets the "AI info" label.
 

@@ -143,28 +143,33 @@ async def check_reel(path: str) -> dict:
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
                                       openWorldHint=True))
-async def publish_reel(path: str, caption: str = "", publish_at: str | None = None, share_to_feed: bool = True,
+async def publish_reel(path: str, caption: str = "", publish_at: str | None = None, trial: bool = True,
+                       trial_graduation: Literal["manual", "auto"] = "manual", share_to_feed: bool | None = None,
                        thumb_offset_s: float | None = None, audio_name: str | None = None,
                        collaborators: list[str] | None = None, ai_generated: bool = False,
                        video_url: str | None = None) -> dict:
-    """Publish a local video to the connected Instagram account as a Reel. PUBLIC: Instagram has no private or
-    draft mode, so only call this once the user has OK'd the account, the file and the caption.
+    """Publish a local video to the connected Instagram account as a Reel, by default as a TRIAL reel. PUBLIC:
+    Instagram has no private or draft mode, so only call this once the user has OK'd the account, file and caption.
 
-    - path: the video on this machine. It's checked first (see check_reel) and uploaded; Instagram then processes
-      it, which usually takes under 2 minutes, before it is published.
+    - path: the video on this machine. It's checked first (see check_reel) and uploaded byte for byte (no
+      re-encode; at most a lossless remux to put the MP4 index first). Instagram then processes it, usually in
+      under 2 minutes, before it is published.
     - caption: at most 2200 characters, 30 hashtags, 20 @mentions.
-    - publish_at: publish later instead, at an ISO 8601 time with offset (e.g. 2026-12-16T18:00:00-05:00), at most
-      23 hours ahead. The video is uploaded and processed now; a background worker publishes it on time. See
+    - trial (default true): a trial reel, shown to non-followers first. trial_graduation "manual" (default) keeps
+      it a trial until the user shares it to followers in the Instagram app; "auto" lets Instagram share it to
+      followers if it performs well. trial=false posts a normal Reel to followers right away.
+    - publish_at: publish later, at an ISO 8601 time with offset (e.g. 2026-12-16T18:00:00-05:00), at most 23 hours
+      ahead. The video is uploaded and processed now; a background worker publishes it on time. See
       scheduled_reels / cancel_scheduled_reel.
-    - share_to_feed: also show it in the profile grid/feed (default) rather than only in the Reels tab.
+    - share_to_feed: also show it in the profile grid (normal reels default to yes; not sent for trials unless set).
     - thumb_offset_s: second of the video to use as the cover (default: first frame).
-    - audio_name: name for the original audio. collaborators: up to 3 usernames to invite as collaborators.
+    - audio_name: name for the original audio (can only be set once). collaborators: up to 3 usernames to invite.
     - ai_generated: set Instagram's "AI info" label.
-    - video_url: a public URL Meta should fetch instead of this machine serving the file.
-    Returns the post's URL (or the scheduled job)."""
-    return await _run(igqueue.publish_reel, path, caption, publish_at, video_url=video_url,
-                      share_to_feed=share_to_feed, thumb_offset_s=thumb_offset_s, audio_name=audio_name,
-                      collaborators=collaborators, ai_generated=ai_generated)
+    - video_url: a public URL Meta should fetch instead of this machine sending the file.
+    Returns the post's URL (or the scheduled job) and the settings that were sent."""
+    return await _run(igqueue.publish_reel, path, caption, publish_at, video_url=video_url, trial=trial,
+                      trial_graduation=trial_graduation, share_to_feed=share_to_feed, thumb_offset_s=thumb_offset_s,
+                      audio_name=audio_name, collaborators=collaborators, ai_generated=ai_generated)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))

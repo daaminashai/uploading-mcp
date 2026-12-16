@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -151,3 +152,43 @@ def reel_check(info: dict) -> tuple[list[str], list[str]]:
     if info.get("bit_rate", 0) > 25_000_000:
         warnings.append(f"Bitrate {info['bit_rate'] / 1e6:.0f} Mbps is over Instagram's 25 Mbps; it may be rejected.")
     return problems, warnings
+
+
+def top_level_boxes(path: str | Path, limit: int = 64) -> list[str]:
+    """The top-level MP4/MOV box types in file order (ftyp, moov, mdat, ...)."""
+    out: list[str] = []
+    with open(path, "rb") as f:
+        while len(out) < limit:
+            head = f.read(8)
+            if len(head) < 8:
+                break
+            size, kind = struct.unpack(">I4s", head)
+            hdr = 8
+            if size == 1:
+                size, hdr = struct.unpack(">Q", f.read(8))[0], 16
+            out.append(kind.decode("latin-1"))
+            if size == 0 or size < hdr:
+                break
+            f.seek(size - hdr, 1)
+    return out
+
+
+def needs_faststart(path: str | Path) -> bool:
+    """True if the index (moov) comes after the media data (mdat), which Meta asks you not to send."""
+    try:
+        boxes = top_level_boxes(path)
+    except OSError:
+        return False
+    return "moov" in boxes and "mdat" in boxes and boxes.index("mdat") < boxes.index("moov")
+
+
+def faststart_copy(path: str | Path, out_dir: Path) -> Path:
+    """Remux with the index at the front. Streams are copied bit for bit (no re-encode, no quality change)."""
+    src = Path(path)
+    out = out_dir / src.name
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0", "-c", "copy",
+                        "-movflags", "+faststart", str(out)], capture_output=True, text=True, timeout=600,
+                       check=False)
+    if r.returncode != 0 or not out.exists():
+        raise ValueError(f"ffmpeg couldn't remux {src.name}: {r.stderr.strip()[:300]}")
+    return out
