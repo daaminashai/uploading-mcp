@@ -159,6 +159,9 @@ class MetaMock:
                     if m.tokens.get(tok) != "facebook" or not c:
                         return self._send(400, {"debug_info": {"retriable": False, "type": "AuthError",
                                                                "message": "bad token or container"}})
+                    if "trial_params" in c["params"]:   # what the real rupload did on 2026-12-17
+                        return self._send(400, {"debug_info": {"retriable": False, "type": "ProcessingFailedError",
+                                                               "message": "Request processing failed"}})
                     assert self.headers.get("offset") == "0" and int(self.headers["file_size"]) == len(body)
                     c.update(bytes=body, state="uploaded")
                     return self._send(200, {"success": True, "message": "Upload successful."})

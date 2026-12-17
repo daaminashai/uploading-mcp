@@ -79,14 +79,15 @@ def publish_reel(path: str, caption: str = "", publish_at: str | None = None, *,
     prep = instagram.prepare_reel(path, caption, video_url=video_url, method=method, **params)
     if due is None:
         return {"status": "published", **instagram.publish_container(prep["container_id"]),
-                "settings": prep["settings"], "warnings": prep["warnings"]}
+                "method": prep["method"], "settings": prep["settings"], "warnings": prep["warnings"]}
     job = {"id": secrets.token_hex(4), "status": "scheduled", "publish_at": _iso(due), "publish_ts": due,
            "container_id": prep["container_id"], "file": prep["file"], "caption": caption[:80],
            "account": (instagram.load_token() or {}).get("username"), "created_at": _iso(time.time())}
     with _queue() as jobs:
         jobs.append(job)
     worker = ensure_worker()
-    return {**_public(job), "settings": prep["settings"], "warnings": prep["warnings"], "worker": worker}
+    return {**_public(job), "method": prep["method"], "settings": prep["settings"], "warnings": prep["warnings"],
+            "worker": worker}
 
 
 def run_due(now: float | None = None) -> list[dict]:

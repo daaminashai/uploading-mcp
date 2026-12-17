@@ -457,7 +457,8 @@ def account_info() -> dict:
            "account_type": acct.get("account_type") or tok.get("account_type"),
            "url": f"https://www.instagram.com/{acct.get('username')}/", "followers": acct.get("followers_count"),
            "posts": acct.get("media_count"), "token_kind": tok["kind"],
-           "upload_method": "direct upload" if tok["kind"] == "facebook" else "served from this machine by URL"}
+           "upload_method": ("trial reels: served from this machine by URL; normal reels: direct upload"
+                             if tok["kind"] == "facebook" else "served from this machine by URL")}
     if tok.get("expires_at"):
         days = (tok["expires_at"] - time.time()) / 86400
         out["token_expires_in_days"] = round(days, 1)
@@ -529,11 +530,17 @@ def prepare_reel(path: str, caption: str = "", *, video_url: str | None = None, 
 
 
 def _send(g: Graph, tok: dict, file: Path, caption: str, extra: dict, video_url: str | None, method: str):
+    trial = "trial_params" in extra
     if video_url:
         method = "url"
     elif method == "auto":
-        method = "upload" if tok["kind"] == "facebook" else "serve"
+        # Meta's direct upload refuses trial reels (rupload answers ProcessingFailedError, seen 2026-12-17),
+        # so those are fetched by URL from this machine even with a Facebook Login token.
+        method = "upload" if tok["kind"] == "facebook" and not trial else "serve"
     if method == "upload":
+        if trial:
+            raise ValueError("Meta rejects direct uploads of trial reels. Use method 'auto' or 'serve' (Meta fetches "
+                             "the file from this machine on port 8742), or pass video_url.")
         c = g.create_reel_container(caption, upload_type="resumable", **extra)
         if not c.get("uri"):
             raise IGError("Instagram didn't return an upload URL. Direct uploads need a Facebook Login token; "

@@ -97,7 +97,9 @@ access token for the account; the token kind decides how the video reaches Meta:
 | **Unified login** (Meta's recommended setup since 2026; graph.facebook.com) | the app's *API setup with Unified login*, which needs a business portfolio; no Facebook Page | uploaded directly; connect with `ig-connect --ig-user-id <the account's Instagram ID>` |
 
 Meta only allows direct uploads of local files with Facebook Login tokens, hence the serving trick for the
-simpler Instagram Login route.
+simpler Instagram Login route. **Trial reels are always served by URL**, whatever the token: Meta's direct
+upload rejects trial-reel containers (`ProcessingFailedError`, seen 2026-12-17), so port 8742 has to be reachable
+for them.
 
 ### 1. A Meta app with Instagram Login
 

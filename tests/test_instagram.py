@@ -178,13 +178,24 @@ def test_publish_by_serving_the_file(meta, reels):
 
 def test_publish_by_direct_upload(meta, reels):
     instagram.connect("EAAgood")
-    res = igqueue.publish_reel(str(reels["vertical"]), "Direct")
-    assert res["status"] == "published"
+    res = igqueue.publish_reel(str(reels["vertical"]), "Direct", trial=False)
+    assert res["status"] == "published" and res["method"] == "upload"
     (cid, c), = meta.containers.items()
     assert c["params"]["upload_type"] == "resumable" and c["bytes"] == reels["vertical"].read_bytes()
     assert f"UPLOAD {cid}" in meta.calls and not meta.fetch_log
+
+
+def test_trial_reels_are_served_even_with_facebook_token(meta, reels):
+    instagram.connect("EAAgood")
+    res = igqueue.publish_reel(str(reels["vertical"]), "Trial")
+    assert res["status"] == "published" and res["method"] == "serve"
+    (cid, c), = meta.containers.items()
+    assert "upload_type" not in c["params"] and c["bytes"] == reels["vertical"].read_bytes()
+    assert f"UPLOAD {cid}" not in meta.calls and len(meta.fetch_log) == 1
     assert "share_to_feed" not in c["params"] and "thumb_offset" not in c["params"]   # trials: left to Instagram
     assert res["settings"]["trial_params"] == '{"graduation_strategy": "MANUAL"}'
+    with pytest.raises(ValueError, match="trial reels"):
+        igqueue.publish_reel(str(reels["vertical"]), "x", method="upload")
 
 
 def test_trial_options(meta, reels):
@@ -231,7 +242,7 @@ def test_connect_unified_token_by_instagram_id(meta):
 def test_direct_upload_needs_facebook_token(meta, reels):
     instagram.connect("IGAAgood")
     with pytest.raises(instagram.IGError, match="Facebook Login token"):
-        igqueue.publish_reel(str(reels["vertical"]), "x", method="upload")
+        igqueue.publish_reel(str(reels["vertical"]), "x", method="upload", trial=False)
 
 
 def test_publish_from_a_given_url(meta, reels):
