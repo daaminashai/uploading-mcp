@@ -31,6 +31,7 @@ class MetaMock:
         self.polls_before_ready = 2
         self.fail_processing = False
         self.publish_limit = 50
+        self.fb_token_expires_at = 0           # debug_token: 0 = never expires
         self.fetch_log: list[str] = []
         self.calls: list[str] = []
         self._n = 0
@@ -118,6 +119,8 @@ class MetaMock:
                                             "account_type": "BUSINESS", "followers_count": 1234, "media_count": 10})
                 if parts == ["me", "accounts"] and kind == "facebook":
                     return self._send(200, {"data": m.pages})
+                if parts == ["debug_token"]:
+                    return self._send(200, {"data": {"is_valid": True, "expires_at": m.fb_token_expires_at}})
                 if parts == [IG_USER]:
                     return self._send(200, {"id": IG_USER, "username": "projects.hackclub", "followers_count": 1234,
                                             "media_count": 10})

@@ -121,6 +121,19 @@ def test_connect_facebook_token(meta):
         instagram.connect("EAAgood")
 
 
+def test_facebook_token_expiry_is_recorded(meta):
+    assert instagram.connect("EAAgood")["expires_at"] is None          # Meta says it never expires
+    soon = time.time() + 5 * 86400
+    meta.fb_token_expires_at = int(soon)
+    assert instagram.connect("EAAgood")["expires_at"] == int(soon)
+    info = instagram.account_info()
+    assert 4.9 < info["token_expires_in_days"] <= 5 and "expires soon" in info["warning"]
+    meta.fb_token_expires_at = int(time.time() - 1)
+    instagram.connect("EAAgood")
+    with pytest.raises(instagram.IGNotConnected, match="expired"):
+        instagram.account_info()
+
+
 def test_token_refresh(meta):
     instagram.connect("IGAAgood")
     p = auth.home() / "ig_token.json"

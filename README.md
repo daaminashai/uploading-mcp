@@ -111,6 +111,22 @@ simpler Instagram Login route.
    account, allow the permissions (`instagram_business_basic`, `instagram_business_content_publish`), and copy the
    token. It lasts 60 days; the tool refreshes it every week while it's in use, so it doesn't run out.
 
+### 1b. Or a Facebook Login token (what @projects.hackclub uses)
+
+Newer apps may not offer Instagram business login at all, and the Unified login route needs whoever is signed in to
+pass Meta's business-portfolio checks. The Facebook Login route only needs a Facebook account that manages the Page
+linked to the Instagram account:
+
+1. In the app: **Use cases → Instagram API → API setup with Facebook login** (the permissions are listed there).
+2. <https://developers.facebook.com/tools/explorer/> → **Meta App**: your app → add `instagram_basic`,
+   `instagram_content_publish`, `pages_show_list`, `pages_read_engagement`, `business_management` →
+   **Generate Access Token**, and pick the Page and the Instagram account when asked.
+3. Click the ⓘ next to the token → **Open in Access Token Tool** → **Extend Access Token** (Facebook asks for that
+   account's password) and copy the long-lived token it shows. The short one from step 2 dies within hours.
+
+That token lasts about 60 days and can't renew itself without the app secret. `ig-whoami` shows the expiry date
+and warns two weeks before it; repeat steps 2–3 and `ig-connect` again then.
+
 ### 2. Save the token
 
 ```bash

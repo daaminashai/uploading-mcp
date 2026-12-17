@@ -161,8 +161,21 @@ def connect(token: str, username: str | None = None, http: httpx.Client | None =
         page, ig = found[0]
         tok = {"kind": kind, "access_token": token, "user_id": str(ig["id"]), "username": ig.get("username"),
                "page": page, "saved_at": now, "refreshed_at": now, "expires_at": None}
+    if kind == "facebook":
+        tok["expires_at"] = _facebook_token_expiry(http, base, token)
     auth._write_private(_token_path(), tok)
     return {k: v for k, v in tok.items() if k != "access_token"}
+
+
+def _facebook_token_expiry(http: httpx.Client, base: str, token: str) -> float | None:
+    """When a Facebook Login token stops working (epoch seconds), or None if it never expires or Meta won't say.
+    Long-lived user tokens last about 60 days and can't be refreshed without the app secret, so we only warn."""
+    try:
+        r = http.get(f"{base}/debug_token", params={"input_token": token, "access_token": token})
+        exp = r.json().get("data", {}).get("expires_at") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+    return float(exp) if exp else None
 
 
 def disconnect() -> bool:
@@ -446,7 +459,12 @@ def account_info() -> dict:
            "posts": acct.get("media_count"), "token_kind": tok["kind"],
            "upload_method": "direct upload" if tok["kind"] == "facebook" else "served from this machine by URL"}
     if tok.get("expires_at"):
-        out["token_expires_in_days"] = round((tok["expires_at"] - time.time()) / 86400, 1)
+        days = (tok["expires_at"] - time.time()) / 86400
+        out["token_expires_in_days"] = round(days, 1)
+        out["token_expires_on"] = time.strftime("%Y-%m-%d", time.localtime(tok["expires_at"]))
+        if tok["kind"] == "facebook" and days < 14:
+            out["warning"] = ("The Instagram token expires soon and can't renew itself. Make a new long-lived "
+                              "token (README: Instagram setup) and run `uploading-mcp ig-connect` again.")
     try:
         out["publishing_limit"] = g.publishing_limit()
     except IGApiError:
