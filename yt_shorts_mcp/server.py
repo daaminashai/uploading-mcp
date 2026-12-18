@@ -19,7 +19,7 @@ except ImportError:                     # 1.x
 
 from mcp.types import ToolAnnotations
 
-from . import auth, core, igqueue, instagram
+from . import auth, core, facebook, igqueue, instagram
 from .youtube import ApiError
 
 logging.getLogger("httpx").setLevel(logging.WARNING)     # its INFO lines would print upload session URLs
@@ -31,7 +31,9 @@ mcp = _Server("uploading", instructions=(
     "private by default: make a video unlisted or public, or schedule it, only when the user asked for that. "
     "Instagram: call instagram_account first to see which account is connected. Instagram has no private or draft "
     "state: publish_reel makes the Reel public at once (or at publish_at), so confirm the account, file and caption "
-    "with the user before calling it. Anything you publish is visible to the account's audience."))
+    "with the user before calling it. Facebook: facebook_page shows the Page the same Meta token posts to; "
+    "publish_facebook_reel is public at once too, so confirm the Page, file and description first. "
+    "Anything you publish is visible to the account's audience."))
 
 Privacy = Literal["private", "unlisted", "public"]
 
@@ -189,6 +191,32 @@ async def cancel_scheduled_reel(job_id: str) -> dict:
 async def list_instagram_posts(max_results: int = 10) -> dict:
     """The connected account's latest posts (newest first, up to 50): type, URL, time, likes, comments."""
     return await _run(instagram.recent_posts, max_results)
+
+
+# ---- Facebook Page -------------------------------------------------------------------------------------------------
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+async def facebook_page(page: str | None = None) -> dict:
+    """The Facebook Page the saved Meta (Facebook Login) token posts to: id, name, URL, followers, and any
+    permissions still missing for posting Reels. page: a Page id or name, if the token manages several."""
+    return await _run(facebook.page_info, page)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                                      openWorldHint=True))
+async def publish_facebook_reel(path: str, description: str = "", page: str | None = None,
+                                title: str | None = None) -> dict:
+    """Publish a local video as a Reel on the Facebook Page (the one linked to the Instagram account, or `page`).
+    PUBLIC at once: Page Reels have no private mode, so only call this once the user has OK'd the Page, file and
+    description. The file must suit a Reel (vertical, 3-90 s); it's uploaded byte for byte. Waits for Facebook to
+    finish processing (usually a minute or two) and returns the Reel's URL."""
+    return await _run(facebook.publish_reel, path, description, page, title)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+async def facebook_reel_status(video_id: str) -> dict:
+    """Processing and publishing status of a Facebook Page Reel."""
+    return await _run(facebook.reel_status, video_id)
 
 
 def main():

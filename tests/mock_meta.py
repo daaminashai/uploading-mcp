@@ -18,13 +18,17 @@ from urllib.parse import parse_qs, urlparse
 
 V = "v27.0"
 IG_USER = "17841400000000001"
+PAGE = "1394600000000001"
 
 
 class MetaMock:
     def __init__(self):
-        self.tokens = {"IGAAgood": "instagram", "EAAgood": "facebook"}
-        self.pages = [{"name": "Hack Club Projects", "instagram_business_account":
-                       {"id": IG_USER, "username": "projects.hackclub"}}]
+        self.tokens = {"IGAAgood": "instagram", "EAAgood": "facebook", "EAApage": "facebook"}
+        self.pages = [{"id": PAGE, "name": "Hack Club Projects", "access_token": "EAApage",
+                       "tasks": ["MANAGE", "CREATE_CONTENT"], "link": f"https://www.facebook.com/{PAGE}",
+                       "instagram_business_account": {"id": IG_USER, "username": "projects.hackclub"}}]
+        self.permissions = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"]
+        self.fb_reels: dict[str, dict] = {}
         self.refreshes = 0
         self.containers: dict[str, dict] = {}
         self.media: dict[str, dict] = {}
@@ -119,6 +123,18 @@ class MetaMock:
                                             "account_type": "BUSINESS", "followers_count": 1234, "media_count": 10})
                 if parts == ["me", "accounts"] and kind == "facebook":
                     return self._send(200, {"data": m.pages})
+                if parts == ["me", "permissions"] and kind == "facebook":
+                    return self._send(200, {"data": [{"permission": x, "status": "granted"} for x in m.permissions]})
+                if parts == [PAGE]:
+                    return self._send(200, {"id": PAGE, "followers_count": 77, "fan_count": 70})
+                if len(parts) == 1 and parts[0] in m.fb_reels:
+                    r = m.fb_reels[parts[0]]
+                    r["polls"] += 1
+                    done = r["state"] == "published" and r["polls"] > m.polls_before_ready
+                    return self._send(200, {"id": parts[0], "permalink_url": f"/reel/{parts[0]}",
+                                            "status": {"video_status": "ready" if done else "processing",
+                                                       "publishing_phase": {"status": "complete" if done
+                                                                            else "not_started"}}})
                 if parts == ["debug_token"]:
                     return self._send(200, {"data": {"is_valid": True, "expires_at": m.fb_token_expires_at}})
                 if parts == [IG_USER]:
@@ -165,6 +181,15 @@ class MetaMock:
                     assert self.headers.get("offset") == "0" and int(self.headers["file_size"]) == len(body)
                     c.update(bytes=body, state="uploaded")
                     return self._send(200, {"success": True, "message": "Upload successful."})
+                if self.path.startswith(f"/video-upload/{V}/"):
+                    vid = self.path.rsplit("/", 1)[1]
+                    m.calls.append(f"FBUPLOAD {vid}")
+                    tok = (self.headers.get("Authorization") or "").removeprefix("OAuth ")
+                    if tok != "EAApage" or vid not in m.fb_reels:
+                        return self._send(400, {"debug_info": {"type": "AuthError", "message": "bad token"}})
+                    assert self.headers.get("offset") == "0" and int(self.headers["file_size"]) == len(body)
+                    m.fb_reels[vid].update(bytes=body, state="uploaded")
+                    return self._send(200, {"success": True})
                 path, a = self._args(body)
                 m.calls.append(f"POST {path}")
                 kind = self._kind(a)
@@ -189,6 +214,21 @@ class MetaMock:
                         threading.Thread(target=m._fetch, args=(cid, a["video_url"]), daemon=True).start()
                         return self._send(200, {"id": cid})
                     return self._err("video_url or upload_type is required", 100)
+                if parts == [PAGE, "video_reels"]:
+                    if a.get("access_token") != "EAApage":
+                        return self._err("A Page access token is required", 190)
+                    if "pages_manage_posts" not in m.permissions:
+                        return self._err("(#200) requires pages_manage_posts", 200)
+                    if a.get("upload_phase") == "start":
+                        vid = m._id("v")
+                        m.fb_reels[vid] = {"state": "new", "polls": 0, "bytes": b""}
+                        return self._send(200, {"video_id": vid, "upload_url": f"{m.base}/video-upload/{V}/{vid}"})
+                    r = m.fb_reels.get(a.get("video_id", ""))
+                    if a.get("upload_phase") == "finish" and r and r["state"] == "uploaded":
+                        r.update(state="published", description=a.get("description"),
+                                 video_state=a.get("video_state"))
+                        return self._send(200, {"success": True})
+                    return self._err("bad video_reels request", 100)
                 if parts == [IG_USER, "media_publish"]:
                     c = m.containers.get(a.get("creation_id", ""))
                     if not c:

@@ -147,6 +147,19 @@ allow inbound TCP 8742 (or choose another port with `YT_SHORTS_IG_SERVE_PORT`). 
 `YT_SHORTS_IG_PUBLIC_HOST` to the address Meta should use. If that's impossible, pass `video_url` (a public link
 you host yourself) or use a Facebook Login token.
 
+## Facebook Page Reels
+
+The same Facebook Login token can post Reels to the Facebook Page linked to the Instagram account
+(`facebook_page`, `publish_facebook_reel`, `facebook_reel_status`; CLI `fb-whoami`, `fb-publish`, `fb-status`).
+
+1. In the app: **Use cases → Add use cases → Manage everything on your Page**. Without it Graph API Explorer
+   doesn't offer `pages_manage_posts`.
+2. Make the token as in 1b, adding `pages_manage_posts` to the permissions there, extend it, and run `ig-connect`
+   again. `fb-whoami` lists any permission still missing.
+
+The Page's own token is looked up from `/me/accounts` on each call and never saved. Page Reels are public as soon
+as they finish processing (Facebook takes 3-90 s vertical videos).
+
 ## Using it
 
 Ask for it in plain words: *"upload ~/videos/airdrop.mp4 as a Short titled 'How AirDrop actually works',

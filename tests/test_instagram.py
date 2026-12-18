@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from mock_meta import IG_USER, MetaMock
+from mock_meta import IG_USER, PAGE, MetaMock
 
-from yt_shorts_mcp import auth, igqueue, instagram
+from yt_shorts_mcp import auth, facebook, igqueue, instagram
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg/ffprobe")
 
@@ -48,6 +48,7 @@ def meta(tmp_path, monkeypatch):
     monkeypatch.setenv("YT_SHORTS_IG_SERVE_PORT", "0")
     monkeypatch.setenv("YT_SHORTS_IG_PUBLIC_HOST", "127.0.0.1")
     monkeypatch.setattr(instagram, "POLL_WAITS", [0.05] * 60)
+    monkeypatch.setattr(facebook, "POLL_WAITS", [0.05] * 60)
     instagram._graph = instagram.Graph(sleep=lambda s: time.sleep(min(s, 0.05)))
     yield m
     instagram._graph = None
@@ -394,3 +395,31 @@ def test_mcp_stdio_instagram(meta, reels):
             assert is_error(bad) and "3 s to 15 min" in text(bad)
 
     asyncio.run(run())
+
+
+# ---- Facebook Page Reels -------------------------------------------------------------------------------------------
+
+def test_facebook_page_reel(meta, reels):
+    instagram.connect("EAAgood")
+    info = facebook.page_info()
+    assert info["page_id"] == PAGE and info["can_post"] and info["missing_permissions"] == []
+    res = facebook.publish_reel(str(reels["vertical"]), "Hello Page")
+    (vid, r), = meta.fb_reels.items()
+    assert res["state"] == "published" and res["video_id"] == vid
+    assert res["url"] == f"https://www.facebook.com/reel/{vid}"
+    assert r["bytes"] == reels["vertical"].read_bytes() and r["description"] == "Hello Page"
+    assert r["video_state"] == "PUBLISHED" and f"FBUPLOAD {vid}" in meta.calls
+
+
+def test_facebook_needs_page_permission(meta, reels):
+    instagram.connect("EAAgood")
+    meta.permissions.remove("pages_manage_posts")
+    with pytest.raises(facebook.FBError, match="lacks pages_manage_posts"):
+        facebook.publish_reel(str(reels["vertical"]), "x")
+    assert not meta.fb_reels
+
+
+def test_facebook_reel_length(meta, reels):
+    instagram.connect("EAAgood")
+    with pytest.raises(ValueError, match="3-90 s"):
+        facebook.publish_reel(str(reels["short"]), "x")

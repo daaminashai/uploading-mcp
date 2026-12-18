@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import auth, core, igqueue, instagram
+from . import auth, core, facebook, igqueue, instagram
 
 
 def _print(obj) -> None:
@@ -138,6 +138,15 @@ def main(argv: list[str] | None = None) -> int:
     ipo = sub.add_parser("ig-posts", help="the account's latest posts")
     ipo.add_argument("-n", type=int, default=10)
     sub.add_parser("ig-worker", help="publish scheduled Reels when due (started automatically)")
+    fw = sub.add_parser("fb-whoami", help="show the Facebook Page the Meta token posts to")
+    fw.add_argument("--page", help="Page id or name")
+    fp = sub.add_parser("fb-publish", help="publish a Reel on the Facebook Page (PUBLIC: no private mode)")
+    fp.add_argument("file")
+    fp.add_argument("--description", default="")
+    fp.add_argument("--description-file", help="read the description from this file")
+    fp.add_argument("--page", help="Page id or name")
+    fs = sub.add_parser("fb-status", help="status of a Facebook Page Reel")
+    fs.add_argument("video_id")
     a = ap.parse_args(argv)
 
     if a.cmd in (None, "serve"):
@@ -179,6 +188,13 @@ def main(argv: list[str] | None = None) -> int:
             _print(instagram.recent_posts(a.n))
         elif a.cmd == "ig-worker":
             return igqueue.run_worker()
+        elif a.cmd == "fb-whoami":
+            _print(facebook.page_info(a.page))
+        elif a.cmd == "fb-publish":
+            desc = Path(a.description_file).read_text().strip() if a.description_file else a.description
+            _print(facebook.publish_reel(a.file, desc, a.page))
+        elif a.cmd == "fb-status":
+            _print(facebook.reel_status(a.video_id))
     except Exception as e:  # noqa: BLE001 - a CLI: print the message, not a traceback
         print(f"error: {e}", file=sys.stderr)
         return 1
