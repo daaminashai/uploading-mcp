@@ -126,8 +126,14 @@ linked to the Instagram account:
 3. Click the ⓘ next to the token → **Open in Access Token Tool** → **Extend Access Token** (Facebook asks for that
    account's password) and copy the long-lived token it shows. The short one from step 2 dies within hours.
 
-That token lasts about 60 days and can't renew itself without the app secret. `ig-whoami` shows the expiry date
-and warns two weeks before it; repeat steps 2–3 and `ig-connect` again then.
+Meta puts two dates on that token, and `ig-whoami` shows both and warns two weeks before either:
+
+- **Token expiry:** about 60 days, or `never` (what @projects.hackclub's token has).
+- **Data access:** 90 days after the last Facebook sign-in, even for a token that never expires. Only signing in
+  again renews it.
+
+Neither can be renewed from this machine; repeat steps 2–3 and `ig-connect` again then. The way around both is a
+system user token from the business portfolio that owns the Page (the Unified login row above).
 
 ### 2. Save the token
 

@@ -135,6 +135,20 @@ def test_facebook_token_expiry_is_recorded(meta):
         instagram.account_info()
 
 
+def test_data_access_expiry_is_reported(meta):
+    instagram.connect("EAAgood")
+    info = instagram.account_info()
+    assert info["token_expires_on"] == "never"
+    assert "data_access_expires_on" not in info and "warning" not in info      # no 90-day limit
+    meta.fb_data_access_expires_at = int(time.time() + 80 * 86400)
+    info = instagram.account_info()
+    assert 79.9 < info["data_access_expires_in_days"] <= 80 and "warning" not in info
+    meta.fb_data_access_expires_at = int(time.time() + 5 * 86400)
+    assert "ends soon" in instagram.account_info()["warning"]
+    meta.fb_data_access_expires_at = int(time.time() - 60)
+    assert "has ended" in instagram.account_info()["warning"]
+
+
 def test_token_refresh(meta):
     instagram.connect("IGAAgood")
     p = auth.home() / "ig_token.json"

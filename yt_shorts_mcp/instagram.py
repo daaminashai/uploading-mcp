@@ -167,14 +167,19 @@ def connect(token: str, username: str | None = None, http: httpx.Client | None =
     return {k: v for k, v in tok.items() if k != "access_token"}
 
 
-def _facebook_token_expiry(http: httpx.Client, base: str, token: str) -> float | None:
-    """When a Facebook Login token stops working (epoch seconds), or None if it never expires or Meta won't say.
-    Long-lived user tokens last about 60 days and can't be refreshed without the app secret, so we only warn."""
+def _debug_token(http: httpx.Client, base: str, token: str) -> dict:
+    """What Meta says about a Facebook Login token (expires_at, data_access_expires_at, ...), or {} if it won't say."""
     try:
         r = http.get(f"{base}/debug_token", params={"input_token": token, "access_token": token})
-        exp = r.json().get("data", {}).get("expires_at") if r.status_code == 200 else None
+        return (r.json().get("data") or {}) if r.status_code == 200 else {}
     except (httpx.HTTPError, ValueError):
-        return None
+        return {}
+
+
+def _facebook_token_expiry(http: httpx.Client, base: str, token: str) -> float | None:
+    """When a Facebook Login token stops working (epoch seconds), or None if it never expires or Meta won't say.
+    Tokens that do expire can't be refreshed without the app secret, so we only warn."""
+    exp = _debug_token(http, base, token).get("expires_at")
     return float(exp) if exp else None
 
 
@@ -466,6 +471,22 @@ def account_info() -> dict:
         if tok["kind"] == "facebook" and days < 14:
             out["warning"] = ("The Instagram token expires soon and can't renew itself. Make a new long-lived "
                               "token (README: Instagram setup) and run `uploading-mcp ig-connect` again.")
+    if tok["kind"] == "facebook":
+        # Even a token that never expires loses access to the account's data 90 days after the last Facebook
+        # sign-in. Asked live, because signing in again moves the date.
+        info = _debug_token(g.http, f"{graph_base('facebook')}/{API_VERSION}", tok["access_token"])
+        if info.get("expires_at") == 0:
+            out["token_expires_on"] = "never"
+        access = info.get("data_access_expires_at")
+        if access:
+            days = (access - time.time()) / 86400
+            out["data_access_expires_in_days"] = round(days, 1)
+            out["data_access_expires_on"] = time.strftime("%Y-%m-%d", time.localtime(access))
+            if days < 14:
+                out.setdefault("warning", (
+                    "Meta's 90-day data access for this token " + ("has ended" if days <= 0 else "ends soon") +
+                    ". Sign in with Facebook again to renew it (README: Instagram setup, 1b) and run "
+                    "`uploading-mcp ig-connect` with the new token."))
     try:
         out["publishing_limit"] = g.publishing_limit()
     except IGApiError:

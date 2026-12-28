@@ -36,6 +36,7 @@ class MetaMock:
         self.fail_processing = False
         self.publish_limit = 50
         self.fb_token_expires_at = 0           # debug_token: 0 = never expires
+        self.fb_data_access_expires_at = 0     # debug_token: 0 = no limit (system user tokens)
         self.fetch_log: list[str] = []
         self.calls: list[str] = []
         self._n = 0
@@ -136,7 +137,9 @@ class MetaMock:
                                                        "publishing_phase": {"status": "complete" if done
                                                                             else "not_started"}}})
                 if parts == ["debug_token"]:
-                    return self._send(200, {"data": {"is_valid": True, "expires_at": m.fb_token_expires_at}})
+                    return self._send(200, {"data": {
+                        "is_valid": True, "expires_at": m.fb_token_expires_at,
+                        "data_access_expires_at": m.fb_data_access_expires_at}})
                 if parts == [IG_USER]:
                     return self._send(200, {"id": IG_USER, "username": "projects.hackclub", "followers_count": 1234,
                                             "media_count": 10})
